@@ -1587,50 +1587,48 @@ LUCKY_WHEEL_PRIZES = [
 def can_spin_lucky_wheel(user_id: int) -> Tuple[bool, int, str, int]:
     """
     Foydalanuvchi Omad G'ildiragini aylantira oladimi?
+    Faqat referal chaqirganda (yoki admin limit qo'shganda) beriladigan extra_spins > 0 bo'lsa aylantira oladi.
     Qaytaradi: (mumkinmi: bool, qolgan_soniya: int, izoh: str, mavjud_extra_spins: int)
     """
     conn = get_connection()
     cursor = conn.cursor()
-    cursor.execute("SELECT last_lucky_spin, extra_spins FROM users WHERE user_id = ?", (user_id,))
+    cursor.execute("SELECT extra_spins FROM users WHERE user_id = ?", (user_id,))
     u = cursor.fetchone()
     conn.close()
     if not u:
-        return True, 0, "Kunlik bepul aylantirish mavjud!", 0
+        return False, 0, "Aylantirish uchun kamida 1 ta do'stingizni taklif qiling!", 0
 
     extra = u["extra_spins"] if ("extra_spins" in u.keys() and u["extra_spins"]) else 0
     if extra > 0:
-        return True, 0, f"Sizda {extra} ta qo'shimcha navbatsiz imkoniyat bor!", extra
+        return True, 0, f"Sizda {extra} ta aylantirish imkoniyati bor!", extra
 
-    last_spin = u["last_lucky_spin"] if ("last_lucky_spin" in u.keys() and u["last_lucky_spin"]) else None
-    if not last_spin:
-        return True, 0, "Kunlik bepul aylantirish mavjud!", 0
+    return False, 0, "Aylantirish imkoniyati mavjud emas. Do'stingizni taklif qiling (+1 imkoniyat)!", 0
 
-    if isinstance(last_spin, str):
-        try:
-            last_dt = datetime.datetime.fromisoformat(last_spin.replace(" ", "T"))
-        except Exception:
-            last_dt = datetime.datetime.now() - datetime.timedelta(days=2)
-    elif isinstance(last_spin, datetime.datetime):
-        last_dt = last_spin
-    else:
-        last_dt = datetime.datetime.now() - datetime.timedelta(days=2)
 
-    diff = (datetime.datetime.now() - last_dt).total_seconds()
-    cooldown = 24 * 3600
-    if diff >= cooldown:
-        return True, 0, "Kunlik bepul aylantirish mavjud!", 0
-
-    rem = int(cooldown - diff)
-    return False, rem, "Bugungi bepul imkoniyatdan foydalandingiz.", 0
+def add_spins_to_user(user_id: int, amount: int) -> int:
+    """Admin tomonidan foydalanuvchiga Omad G'ildiragi aylantirish limiti (extra_spins) qo'shish."""
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        "UPDATE users SET extra_spins = COALESCE(extra_spins, 0) + ? WHERE user_id = ?",
+        (amount, user_id),
+    )
+    conn.commit()
+    cursor.execute("SELECT extra_spins FROM users WHERE user_id = ?", (user_id,))
+    row = cursor.fetchone()
+    conn.close()
+    return row["extra_spins"] if row and row["extra_spins"] else 0
 
 
 def execute_lucky_spin(user_id: int) -> Tuple[bool, Dict[str, Any], str]:
     """Omad g'ildiragini aylantiradi va yutuqni balansga qo'shadi."""
     can, rem, msg, extra = can_spin_lucky_wheel(user_id)
     if not can:
-        h = rem // 3600
-        m = (rem % 3600) // 60
-        return False, {}, f"⏳ Keyingi bepul aylantirishgacha: <b>{h} soat {m} daqiqa</b> qoldi.\n\n💡 <i>Do'stingizni taklif qiling va har bir do'stingiz uchun +1 ta navbatsiz aylantirish imkoniyatini oling!</i>"
+        return False, {}, (
+            "🎡 <b>Aylantirish imkoniyati tugagan!</b>\n\n"
+            "💡 <i>Omad G'ildiragini faqat do'stlaringizni referal havola orqali taklif qilganingizda "
+            "(har bir do'st uchun +1 ta imkoniyat) yoki admin limit qo'shganda aylantirishingiz mumkin!</i>"
+        )
 
     weights = [p["weight"] for p in LUCKY_WHEEL_PRIZES]
     won_prize = random.choices(LUCKY_WHEEL_PRIZES, weights=weights, k=1)[0].copy()
@@ -1638,10 +1636,10 @@ def execute_lucky_spin(user_id: int) -> Tuple[bool, Dict[str, Any], str]:
     conn = get_connection()
     cursor = conn.cursor()
 
-    if extra > 0:
-        cursor.execute("UPDATE users SET extra_spins = CASE WHEN extra_spins > 0 THEN extra_spins - 1 ELSE 0 END WHERE user_id = ?", (user_id,))
-    else:
-        cursor.execute("UPDATE users SET last_lucky_spin = CURRENT_TIMESTAMP WHERE user_id = ?", (user_id,))
+    cursor.execute(
+        "UPDATE users SET extra_spins = CASE WHEN COALESCE(extra_spins, 0) > 0 THEN extra_spins - 1 ELSE 0 END, last_lucky_spin = CURRENT_TIMESTAMP WHERE user_id = ?",
+        (user_id,),
+    )
 
     if won_prize["type"] in ("slides", "essay_bonus"):
         cursor.execute("UPDATE users SET slides_left = slides_left + ? WHERE user_id = ?", (won_prize["amount"], user_id))

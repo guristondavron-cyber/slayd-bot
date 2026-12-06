@@ -55,11 +55,8 @@ from gemini_service import (
     SlideContent,
     analyze_image_and_extract_topic,
     analyze_voice_and_extract_command,
-    generate_quiz_duel_questions,
     VisionExtractionResult,
     VoiceCommandResult,
-    QuizQuestion,
-    QuizDuelPack,
 )
 from slide_designer import (
     create_presentation_file,
@@ -87,7 +84,7 @@ from article_service import (
     create_scientific_article_docx,
     ScientificArticle,
 )
-import video_service
+import test_prep_service
 
 
 # Logging
@@ -174,14 +171,13 @@ class AdminState(StatesGroup):
     waiting_for_payment_info = State()
 
 
-class VideoCreationState(StatesGroup):
-    waiting_for_topic = State()
-    waiting_for_duration = State()
-    waiting_for_voice = State()
-
-
-class QuizDuelState(StatesGroup):
+class TestPrepState(StatesGroup):
+    waiting_for_file = State()
     answering_question = State()
+
+
+class AdminSpinLimitState(StatesGroup):
+    waiting_for_user_and_spins = State()
 
 
 class PhotoToSlideState(StatesGroup):
@@ -347,11 +343,10 @@ def main_menu_keyboard(user_id: int) -> InlineKeyboardMarkup:
     buttons = [
         [
             InlineKeyboardButton(text="🚀 Yangi Slayd Yaratish", callback_data="btn_create_slide"),
-            InlineKeyboardButton(text="🎬 AI Video (Film/Rolik)", callback_data="btn_create_video"),
+            InlineKeyboardButton(text="📝 Test Yechish / Tayyorlanish", callback_data="btn_test_prep"),
         ],
         [
             InlineKeyboardButton(text="📸 Rasmdan Slayd (OCR)", callback_data="btn_photo_to_slide"),
-            InlineKeyboardButton(text="⚔️ Bilimlar Jangi (AI Duel)", callback_data="btn_quiz_duel"),
         ],
         [
             InlineKeyboardButton(text="📝 Mustaqil Ish (Word & Qo'lda A4)", callback_data="btn_create_essay"),
@@ -634,6 +629,9 @@ def admin_menu_keyboard() -> InlineKeyboardMarkup:
             [
                 InlineKeyboardButton(text="👥 Adminlar Boshqaruvi", callback_data="adm_admins"),
                 InlineKeyboardButton(text="🎁 Foydalanuvchiga Limit Berish", callback_data="adm_give_limit"),
+            ],
+            [
+                InlineKeyboardButton(text="🎡 G'ildirak Limiti Qo'shish", callback_data="adm_add_spins"),
             ],
             [
                 InlineKeyboardButton(text="🎟 Promokod Yaratish", callback_data="adm_create_promo"),
@@ -1350,22 +1348,17 @@ async def cb_lucky_wheel(callback: CallbackQuery, bot: Bot):
     ref_link = f"https://t.me/{bot_info.username}?start=ref_{user_id}"
 
     if can_spin:
-        if extra_spins > 0:
-            status_text = f"🔥 <b>Aylantirishga tayyor!</b> (Sizda <b>{extra_spins} ta navbatsiz</b> imkoniyat bor)"
-        else:
-            status_text = "✨ <b>Bugungi bepul aylantirish tayyor!</b>"
+        status_text = f"🔥 <b>Aylantirishga tayyor!</b> (Sizda <b>{extra_spins} ta</b> imkoniyat bor)"
         action_btn = InlineKeyboardButton(text="🎰 G'ildirakni Aylantirish! 🎲", callback_data="cb_spin_wheel_now")
     else:
-        h = rem_seconds // 3600
-        m = (rem_seconds % 3600) // 60
-        status_text = f"⏳ <b>Navbatdagi bepul aylantirishgacha:</b> <code>{h} soat {m} daqiqa</code>"
-        action_btn = InlineKeyboardButton(text="⏳ Vaqt tugashini kuting", callback_data="cb_wheel_cooldown")
+        status_text = "🔒 <b>Aylantirish imkoniyati yo'q</b> (Do'stingizni taklif qiling!)"
+        action_btn = InlineKeyboardButton(text="🔒 Imkoniyat yo'q (Referal chaqiring)", callback_data="cb_wheel_cooldown")
 
     text = (
-        "🎡 <b>KUNLIK OMAD G'ILDIRAGI (RULETKA)</b> 🎡\n"
+        "🎡 <b>OMAD G'ILDIRAGI (RULETKA)</b> 🎡\n"
         "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
         f"👤 <b>Sizning balansingiz:</b> <b>{slides_left} ta slayd</b> {'(👑 VIP)' if is_vip else ''}\n"
-        f"🎟 <b>Navbatsiz imkoniyatlar:</b> <b>{extra_spins} ta</b>\n"
+        f"🎟 <b>Mavjud aylantirishlar:</b> <b>{extra_spins} ta</b>\n"
         f"📊 <b>Holat:</b> {status_text}\n\n"
         "🎁 <b>G'ILDIRAKDAGI KAFOLATLANGAN SOVRINLAR:</b>\n"
         " • 🎁 +1 ta bepul slayd\n"
@@ -1375,7 +1368,8 @@ async def cb_lucky_wheel(callback: CallbackQuery, bot: Bot):
         " • 📝 1 ta Mustaqil Ish bonusi (+3 slayd)\n"
         " • 👑 <b>24 soatlik VIP Cheksiz rejim</b>\n\n"
         "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
-        "💡 <i>Ko'proq aylantirmoqchimisiz? Har bir taklif qilgan do'stingiz uchun <b>+1 ta qo'shimcha navbatsiz aylantirish</b> beriladi!</i>"
+        "💡 <i>Omad G'ildiragini faqat referal havola orqali do'stlaringizni taklif qilganingizda "
+        "(har bir do'st uchun <b>+1 ta aylantirish</b>) yoki admin limit qo'shganda aylantirishingiz mumkin!</i>"
     )
 
     kb = InlineKeyboardMarkup(
@@ -1475,22 +1469,17 @@ async def cmd_lucky_wheel(message: Message, bot: Bot):
     ref_link = f"https://t.me/{bot_info.username}?start=ref_{user_id}"
 
     if can_spin:
-        if extra_spins > 0:
-            status_text = f"🔥 <b>Aylantirishga tayyor!</b> (Sizda <b>{extra_spins} ta navbatsiz</b> imkoniyat bor)"
-        else:
-            status_text = "✨ <b>Bugungi bepul aylantirish tayyor!</b>"
+        status_text = f"🔥 <b>Aylantirishga tayyor!</b> (Sizda <b>{extra_spins} ta</b> imkoniyat bor)"
         action_btn = InlineKeyboardButton(text="🎰 G'ildirakni Aylantirish! 🎲", callback_data="cb_spin_wheel_now")
     else:
-        h = rem_seconds // 3600
-        m = (rem_seconds % 3600) // 60
-        status_text = f"⏳ <b>Navbatdagi bepul aylantirishgacha:</b> <code>{h} soat {m} daqiqa</code>"
-        action_btn = InlineKeyboardButton(text="⏳ Vaqt tugashini kuting", callback_data="cb_wheel_cooldown")
+        status_text = "🔒 <b>Aylantirish imkoniyati yo'q</b> (Do'stingizni taklif qiling!)"
+        action_btn = InlineKeyboardButton(text="🔒 Imkoniyat yo'q (Referal chaqiring)", callback_data="cb_wheel_cooldown")
 
     text = (
-        "🎡 <b>KUNLIK OMAD G'ILDIRAGI (RULETKA)</b> 🎡\n"
+        "🎡 <b>OMAD G'ILDIRAGI (RULETKA)</b> 🎡\n"
         "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
         f"👤 <b>Sizning balansingiz:</b> <b>{slides_left} ta slayd</b> {'(👑 VIP)' if is_vip else ''}\n"
-        f"🎟 <b>Navbatsiz imkoniyatlar:</b> <b>{extra_spins} ta</b>\n"
+        f"🎟 <b>Mavjud aylantirishlar:</b> <b>{extra_spins} ta</b>\n"
         f"📊 <b>Holat:</b> {status_text}\n\n"
         "🎁 <b>G'ILDIRAKDAGI KAFOLATLANGAN SOVRINLAR:</b>\n"
         " • 🎁 +1 ta bepul slayd\n"
@@ -1500,7 +1489,8 @@ async def cmd_lucky_wheel(message: Message, bot: Bot):
         " • 📝 1 ta Mustaqil Ish bonusi (+3 slayd)\n"
         " • 👑 <b>24 soatlik VIP Cheksiz rejim</b>\n\n"
         "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
-        "💡 <i>Ko'proq aylantirmoqchimisiz? Har bir taklif qilgan do'stingiz uchun <b>+1 ta qo'shimcha navbatsiz aylantirish</b> beriladi!</i>"
+        "💡 <i>Omad G'ildiragini faqat referal havola orqali do'stlaringizni taklif qilganingizda "
+        "(har bir do'st uchun <b>+1 ta aylantirish</b>) yoki admin limit qo'shganda aylantirishingiz mumkin!</i>"
     )
 
     kb = InlineKeyboardMarkup(
@@ -4375,21 +4365,16 @@ async def execute_article_generation(
 
 
 # ------------------ AI VIDEO / FILM YARATISH (MULTI-SCENE SSENARIY) ------------------
-@router.callback_query(F.data == "btn_create_video")
-async def cb_create_video(callback: CallbackQuery, state: FSMContext, bot: Bot):
+# ------------------ 📝 TEST YECHISH VA TAYYORLANISH ------------------
+@router.callback_query(F.data == "btn_test_prep")
+async def cb_test_prep_start(callback: CallbackQuery, state: FSMContext, bot: Bot):
     await safe_callback_answer(callback)
     user_id = callback.from_user.id
-    first_name = callback.from_user.first_name or "Foydalanuvchi"
-    username = callback.from_user.username or ""
-
-    # Foydalanuvchi bazada borligini ta'minlash
-    database.get_or_create_user(user_id, first_name, username)
-
     is_subbed, unsub_channels = await check_channel_subscription(bot, user_id)
     if not is_subbed:
         await safe_edit_or_answer(
             callback.message,
-            "⚠️ Video yaratish uchun quyidagi homiy kanal(lar)ga a'zo bo'ling:",
+            "⚠️ Test bo'limidan foydalanish uchun homiy kanal(lar)ga a'zo bo'ling:",
             reply_markup=channel_sub_keyboard(unsub_channels),
         )
         return
@@ -4397,342 +4382,293 @@ async def cb_create_video(callback: CallbackQuery, state: FSMContext, bot: Bot):
     if not await check_phone_gate(callback, user_id, bot):
         return
 
-    is_user_adm = is_admin(user_id)
-    if not database.has_slides_left(user_id, is_user_adm):
-        reward = database.get_setting("referral_reward", "2")
-        bot_info = await bot.get_me()
-        ref_link = f"https://t.me/{bot_info.username}?start=ref_{user_id}"
-        await safe_edit_or_answer(
-            callback.message,
-            "⚠️ <b>Video yaratish uchun hisobingizda yetarli limit mavjud emas!</b>\n\n"
-            f"🎁 <b>Har kuni bepul bonus:</b> Bosh menyudagi «🎁 Kunlik Bonus» tugmasini bosing!\n"
-            f"👥 Yoki do'stlaringizni taklif qilib, har biri uchun <b>+{reward} ta bepul limit</b> oling:\n"
-            f"<code>{ref_link}</code>",
-            reply_markup=InlineKeyboardMarkup(
-                inline_keyboard=[
-                    [
-                        InlineKeyboardButton(
-                            text="↗️ Do'stlarni taklif qilish (+2 slayd)",
-                            url=f"https://t.me/share/url?url={ref_link}&text=Sun'iy%20intellektda%20bepul%20video%20va%20slaydlar%20yasang!",
-                        )
-                    ],
-                    [
-                        InlineKeyboardButton(text="🎡 Omad G'ildiragi (Ruletka)", callback_data="btn_lucky_wheel"),
-                        InlineKeyboardButton(text="💎 VIP Tariflar", callback_data="btn_tariffs"),
-                    ],
-                    [InlineKeyboardButton(text="🔙 Bosh menyu", callback_data="btn_cancel")],
-                ]
-            ),
-        )
-        return
-
-    await state.set_state(VideoCreationState.waiting_for_topic)
+    await state.set_state(TestPrepState.waiting_for_file)
     text = (
-        "🎬 <b>AI VIDEO / FILM YARATISH REJIMI</b> 🎬\n"
+        "📝 <b>TEST YECHISH VA TAYYORLANISH BO'LIMI</b> 📝\n"
         "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
-        "Istalgan mavzu yoki video g'oyangizni yozib yuboring:\n\n"
-        "<i>Masalan:</i>\n"
-        "• <i>Amir Temur saltanati va buyuk g'alabalari</i>\n"
-        "• <i>2050-yildagi kelajak texnologiyalari va robotlar</i>\n"
-        "• <i>Koinotning eng sirli qora tuynuklari</i>\n"
-        "• <i>Sun'iy intellektning insoniyatga ta'siri</i>\n\n"
-        "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
-        "✨ <b>Sun'iy intellekt siz uchun:</b>\n"
-        "1. To'liq kinostsenariy va kadrlar ketma-ketligini tuzadi\n"
-        "2. Har bir sahnani (10 sekunddan) generatsiya qiladi\n"
-        "3. O'zbekcha professional diktor nutqini yozadi\n"
-        "4. Dinamik kamera harakati, subtitr va fon musiqasi bilan MP4 video qilib montajlaydi!\n\n"
+        "Imtihon yoki oraliq nazorat test faylingizni (<b>PDF, Word (.docx), TXT</b>) "
+        "yoki test savollari matnini shu yerga yuboring!\n\n"
+        "🤖 <b>Bot nima qiladi?</b>\n"
+        "1. Fayldagi barcha test savollarini ajratib oladi\n"
+        "2. Har bir savolning <b>to'g'ri javobini</b> aniqlaydi\n"
+        "3. Tayyorlanish uchun <b>2 qismli Word (.docx)</b> fayl tuzib beradi:\n"
+        "   • <i>1-bo'lim:</i> Mustaqil mashq qilish uchun savollar (javobsiz)\n"
+        "   • <i>2-bo'lim:</i> To'g'ri javoblar kaliti va qisqa tushuntirishlar!\n\n"
         "❌ <i>Bekor qilish uchun /cancel deb yozing.</i>"
     )
-    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🔙 Bekor qilish", callback_data="btn_cancel")]])
+    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🔙 Bosh Menyu", callback_data="btn_cancel")]])
     await safe_edit_or_answer(callback.message, text, reply_markup=kb)
 
 
-@router.message(Command("video", "kino", "film"))
-async def cmd_create_video(message: Message, state: FSMContext, command: CommandObject, bot: Bot):
+@router.message(Command("test"))
+async def cmd_test_prep(message: Message, state: FSMContext, bot: Bot):
     user_id = message.from_user.id
-    is_subbed, unsub_channels = await check_channel_subscription(bot, user_id)
-    if not is_subbed:
-        await message.answer(
-            "⚠️ Video yaratish uchun quyidagi homiy kanal(lar)ga a'zo bo'ling:",
-            reply_markup=channel_sub_keyboard(unsub_channels),
-        )
-        return
-
     if not await check_phone_gate(message, user_id, bot):
         return
-
-    arg_topic = (command.args or "").strip() if command else ""
-    if arg_topic:
-        await state.update_data(video_topic=arg_topic)
-        await state.set_state(VideoCreationState.waiting_for_duration)
-        await message.answer(
-            f"🎬 <b>AI Video Yaratish</b>\n\n"
-            f"📌 Tanlangan mavzu: <b>«{arg_topic}»</b>\n\n"
-            "⏱ <b>Videoning davomiyligini tanlang:</b>\n\n"
-            "• ⚡️ <b>30 soniya:</b> Tezkor rolik (3 ta sahna)\n"
-            "• 📱 <b>1 daqiqa:</b> Reels / Shorts / TikTok (6 ta sahna)\n"
-            "• 🎬 <b>3 daqiqa:</b> To'liq film (9 ta sahna)",
-            parse_mode="HTML",
-            reply_markup=video_duration_keyboard(),
-        )
-        return
-
-    await state.set_state(VideoCreationState.waiting_for_topic)
-    text = (
-        "🎬 <b>AI VIDEO / FILM YARATISH REJIMI</b> 🎬\n"
-        "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
-        "Istalgan mavzu yoki video g'oyangizni yozib yuboring:\n\n"
-        "<i>Masalan:</i>\n"
-        "• <i>Amir Temur saltanati va buyuk g'alabalari</i>\n"
-        "• <i>2050-yildagi kelajak shahri</i>\n\n"
-        "❌ <i>Bekor qilish uchun /cancel deb yozing.</i>"
-    )
-    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🔙 Bekor qilish", callback_data="btn_cancel")]])
-    await message.answer(text, parse_mode="HTML", reply_markup=kb)
-
-
-@router.message(VideoCreationState.waiting_for_topic)
-async def process_video_topic(message: Message, state: FSMContext):
-    text = (message.text or "").strip()
-    if text.startswith("/cancel"):
-        await state.clear()
-        await message.answer("Video yaratish bekor qilindi.", reply_markup=main_menu_keyboard(message.from_user.id))
-        return
-
-    if len(text) < 3:
-        await message.answer("⚠️ Mavzu juda qisqa. Iltimos, batafsilroq mavzu kiriting:")
-        return
-
-    await state.update_data(video_topic=text)
-    await state.set_state(VideoCreationState.waiting_for_duration)
-
+    await state.set_state(TestPrepState.waiting_for_file)
     await message.answer(
-        f"🎬 Tanlangan mavzu: <b>«{text}»</b>\n\n"
-        "⏱ <b>Videoning davomiyligini tanlang:</b>\n\n"
-        "• ⚡️ <b>30 soniya:</b> Tezkor rolik (3 ta bog'langan sahna)\n"
-        "• 📱 <b>1 daqiqa:</b> Reels / Shorts / TikTok (6 ta sahna)\n"
-        "• 🎬 <b>3 daqiqa:</b> To'liq film / Hujjatli lavha (9 ta sahna)",
+        "📝 <b>Test faylini (PDF, DOCX, TXT) yoki test matnini yuboring:</b>\n\n"
+        "Bot to'g'ri javoblarni aniqlab, tayyorlanish uchun Word fayl tuzib beradi.",
         parse_mode="HTML",
-        reply_markup=video_duration_keyboard(),
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🔙 Bekor qilish", callback_data="btn_cancel")]]),
     )
 
 
-@router.callback_query(F.data.startswith("v_dur_"))
-async def cb_video_duration(callback: CallbackQuery, state: FSMContext):
+@router.message(TestPrepState.waiting_for_file)
+async def process_test_prep_input(message: Message, state: FSMContext, bot: Bot):
+    user_id = message.from_user.id
+    if message.text and message.text.strip().startswith("/cancel"):
+        await state.clear()
+        await message.answer("Bekor qilindi.", reply_markup=main_menu_keyboard(user_id))
+        return
+
+    user_dict, _, _ = database.get_or_create_user(user_id, message.from_user.first_name, message.from_user.username)
+    if user_dict["slides_left"] <= 0 and not user_dict.get("is_vip") and not is_admin(user_id):
+        await message.answer(
+            "⚠️ Sizning balansingizda limit qolmagan. Tariflar bo'limidan to'ldirishingiz mumkin.",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="💎 Tariflar & To'lov", callback_data="btn_tariffs")]]),
+        )
+        await state.clear()
+        return
+
+    raw_text = ""
+    if message.document:
+        doc = message.document
+        fname = (doc.file_name or "").lower()
+        if not (fname.endswith(".pdf") or fname.endswith(".docx") or fname.endswith(".txt")):
+            await message.answer("⚠️ Iltimos, faqat <b>PDF, Word (.docx)</b> yoki <b>TXT</b> formatidagi test faylini yuboring.", parse_mode="HTML")
+            return
+        status_msg = await message.answer("⏳ <b>Test fayli o'qilmoqda...</b>", parse_mode="HTML")
+        try:
+            file_info = await bot.get_file(doc.file_id)
+            file_bytes_io = io.BytesIO()
+            await bot.download_file(file_info.file_path, destination=file_bytes_io)
+            f_bytes = file_bytes_io.getvalue()
+            if fname.endswith(".pdf"):
+                raw_text = extract_text_from_pdf(f_bytes)
+            elif fname.endswith(".docx"):
+                raw_text = extract_text_from_docx(f_bytes)
+            else:
+                raw_text = extract_text_from_txt(f_bytes)
+        except Exception as e:
+            logger.error(f"Test faylini o'qishda xatolik: {e}")
+            await status_msg.edit_text("❌ Faylni o'qib bo'lmadi. Iltimos, boshqa fayl yuboring.")
+            return
+    elif message.text:
+        raw_text = message.text.strip()
+        status_msg = await message.answer("⏳ <b>Test savollari tahlil qilinmoqda...</b>", parse_mode="HTML")
+    else:
+        await message.answer("⚠️ Iltimos, test faylini (PDF/DOCX/TXT) yoki test matnini yuboring.")
+        return
+
+    if not raw_text or len(raw_text.strip()) < 20:
+        await status_msg.edit_text("⚠️ Fayl ichidan test savollari topilmadi. Matnli PDF/Word fayl yuboring.")
+        return
+
+    await state.clear()
+    try:
+        await status_msg.edit_text(
+            "🤖 <b>AI test savollarini yechmoqda va tayyorlanish faylini tuzmoqda...</b>\n"
+            "<i>Bu 10-25 soniya vaqt olishi mumkin.</i>",
+            parse_mode="HTML",
+        )
+        result = await test_prep_service.analyze_and_solve_test(raw_text=raw_text, language="uz")
+        os.makedirs(config.OUTPUT_DIR, exist_ok=True)
+        out_path = os.path.join(config.OUTPUT_DIR, f"test_prep_{user_id}_{uuid.uuid4().hex[:6]}.docx")
+        docx_path = await asyncio.to_thread(test_prep_service.create_test_prep_docx, result, out_path)
+
+        database.use_slide(user_id, is_admin(user_id))
+
+        questions_data = [q.model_dump() for q in result.questions]
+        if not questions_data:
+            await status_msg.edit_text("⚠️ Fayl ichidan test savollari ajratib olinmadi.")
+            return
+
+        await state.set_state(TestPrepState.answering_question)
+        await state.update_data(
+            tp_title=result.title,
+            tp_subject=result.subject,
+            tp_questions=questions_data,
+            tp_idx=0,
+            tp_score=0,
+            tp_docx_path=docx_path,
+        )
+        await status_msg.delete()
+        await _send_test_prep_question(message, state)
+    except Exception as e:
+        logger.error(f"Test prep error: {e}", exc_info=True)
+        await status_msg.edit_text(
+            "❌ <b>Testni tahlil qilishda xatolik yuz berdi.</b>\nIltimos, faylni tekshirib qaytadan yuboring.",
+            parse_mode="HTML",
+            reply_markup=main_menu_keyboard(user_id),
+        )
+
+
+def _format_test_prep_question(data: Dict[str, Any]) -> Tuple[str, InlineKeyboardMarkup]:
+    questions = data["tp_questions"]
+    idx = data["tp_idx"]
+    q = questions[idx]
+    total = len(questions)
+    score = data["tp_score"]
+
+    text = (
+        f"📝 <b>TEST SIMULYATORI</b> ({idx + 1}/{total})  |  ✅ To'g'ri: <b>{score}</b>\n"
+        f"📚 <i>{data.get('tp_title', 'Test')}</i>\n"
+        "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+        f"<b>{idx + 1}. {q['question']}</b>\n\n"
+        + "\n".join(q["options"])
+    )
+    buttons = []
+    row = []
+    for opt_i, opt_text in enumerate(q["options"]):
+        label = opt_text.split(")")[0].strip()[:3] if ")" in opt_text else chr(65 + opt_i)
+        row.append(InlineKeyboardButton(text=f"{label}", callback_data=f"tp_ans_{opt_i}"))
+        if len(row) == 2:
+            buttons.append(row)
+            row = []
+    if row:
+        buttons.append(row)
+    buttons.append([InlineKeyboardButton(text="🛑 Testni yakunlash", callback_data="tp_finish")])
+    return text, InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+async def _send_test_prep_question(target_msg: Message, state: FSMContext, edit: bool = False):
+    data = await state.get_data()
+    text, kb = _format_test_prep_question(data)
+    if edit:
+        await safe_edit_or_answer(target_msg, text, reply_markup=kb)
+    else:
+        await target_msg.answer(text, parse_mode="HTML", reply_markup=kb)
+
+
+@router.callback_query(F.data.startswith("tp_ans_"), TestPrepState.answering_question)
+async def cb_test_prep_answer(callback: CallbackQuery, state: FSMContext):
     await safe_callback_answer(callback)
-    preset = callback.data.replace("v_dur_", "")
-    await state.update_data(video_duration=preset)
-    await state.set_state(VideoCreationState.waiting_for_voice)
+    opt_idx = int(callback.data.replace("tp_ans_", ""))
+    data = await state.get_data()
+    questions = data["tp_questions"]
+    idx = data["tp_idx"]
+    q = questions[idx]
+    options = q["options"]
+    chosen = options[opt_idx] if opt_idx < len(options) else ""
+    correct = q["correct_option"]
 
-    dur_labels = {
-        "30s": "⚡️ 30 soniya (3 sahna)",
-        "60s": "📱 1 daqiqa (6 sahna)",
-        "180s": "🎬 3 daqiqa (9 sahna)",
-    }
+    is_correct = (
+        chosen.strip().lower() == correct.strip().lower()
+        or chosen.split(")")[0].strip().lower() == correct.split(")")[0].strip().lower()
+    )
+    score = data["tp_score"] + (1 if is_correct else 0)
+    await state.update_data(tp_score=score)
 
+    status_line = "✅ <b>TO'G'RI JAVOB!</b>" if is_correct else f"❌ <b>NOTO'G'RI!</b>\n🎯 <b>To'g'ri javob:</b> {correct}"
+    feedback = (
+        f"📝 <b>SAVOL {idx + 1}/{len(questions)}</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+        f"{status_line}\n\n"
+        f"💡 <b>Izoh:</b> <i>{q['explanation']}</i>"
+    )
+    is_last = (idx + 1 >= len(questions))
+    next_btn = (
+        InlineKeyboardButton(text="🏁 Natijani ko'rish", callback_data="tp_finish")
+        if is_last
+        else InlineKeyboardButton(text="➡️ Keyingi savol", callback_data="tp_next")
+    )
+    kb = InlineKeyboardMarkup(inline_keyboard=[[next_btn], [InlineKeyboardButton(text="🛑 Yakunlash", callback_data="tp_finish")]])
+    await safe_edit_or_answer(callback.message, feedback, reply_markup=kb)
+
+
+@router.callback_query(F.data == "tp_next", TestPrepState.answering_question)
+async def cb_test_prep_next(callback: CallbackQuery, state: FSMContext):
+    await safe_callback_answer(callback)
+    data = await state.get_data()
+    next_idx = data["tp_idx"] + 1
+    if next_idx >= len(data["tp_questions"]):
+        await cb_test_prep_finish(callback, state)
+        return
+    await state.update_data(tp_idx=next_idx)
+    await _send_test_prep_question(callback.message, state, edit=True)
+
+
+@router.callback_query(F.data == "tp_finish", TestPrepState.answering_question)
+async def cb_test_prep_finish(callback: CallbackQuery, state: FSMContext):
+    await safe_callback_answer(callback)
+    data = await state.get_data()
+    total = len(data.get("tp_questions", []))
+    score = data.get("tp_score", 0)
+    pct = int((score / total) * 100) if total else 0
+    docx_path = data.get("tp_docx_path")
+
+    await state.clear()
+    summary = (
+        "🏁 <b>TEST SIMULYATORI YAKUNLANDI!</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+        f"📚 <b>Mavzu:</b> {data.get('tp_title', 'Test')}\n"
+        f"📊 <b>Natijangiz:</b> <b>{score} / {total}</b> ({pct}%)\n\n"
+        "💡 <i>Xohlasangiz barcha savollar va izohlarni Word (.docx) faylida yuklab olishingiz mumkin.</i>"
+    )
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="🏠 Bosh Menyu", callback_data="btn_cancel")],
+        ]
+    )
+    await safe_edit_or_answer(callback.message, summary, reply_markup=kb)
+    if docx_path and os.path.exists(docx_path):
+        await callback.message.answer_document(
+            document=FSInputFile(docx_path, filename=f"Tayyorlanish_Testi_{total}ta.docx"),
+            caption="📄 Barcha savollar, to'g'ri javoblar va izohlar Word faylida!",
+        )
+
+
+# ------------------ 🎡 ADMIN: G'ILDIRAK LIMITI QO'SHISH ------------------
+@router.callback_query(F.data == "adm_add_spins")
+async def cb_admin_add_spins(callback: CallbackQuery, state: FSMContext):
+    if not is_admin(callback.from_user.id):
+        return
+    await safe_callback_answer(callback)
+    await state.set_state(AdminSpinLimitState.waiting_for_user_and_spins)
     await safe_edit_or_answer(
         callback.message,
-        f"⏱ Tanlangan davomiylik: <b>{dur_labels.get(preset, preset)}</b>\n\n"
-        "🎙 <b>Diktorni (Ovozni) tanlang:</b>\n\n"
-        "Videongiz qaysi professional AI ovozida bo'lishini xohlaysiz?",
-        reply_markup=video_voice_keyboard(),
+        "🎡 <b>OMAD G'ILDIRAGI LIMITI QO'SHISH</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+        "Foydalanuvchiga aylantirish limiti berish uchun uning <b>Telegram ID</b> si va <b>miqdorini</b> bo'sh joy bilan yozib yuboring.\n\n"
+        "<i>Masalan:</i> <code>123456789 3</code> (3 ta aylantirish beradi)\n\n"
+        "❌ <i>Bekor qilish uchun /cancel yozing.</i>",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🔙 Admin Menyu", callback_data="btn_admin_panel")]]),
     )
 
 
-@router.callback_query(F.data.startswith("v_voice_"))
-async def cb_video_voice(callback: CallbackQuery, state: FSMContext, bot: Bot):
-    await safe_callback_answer(callback)
-    voice_key = callback.data.replace("v_voice_", "")
-    voice_map = {
-        "madina": "uz-UZ-MadinaNeural",
-        "sardor": "uz-UZ-SardorNeural",
-    }
-    selected_voice = voice_map.get(voice_key, "uz-UZ-MadinaNeural")
-
-    data = await state.get_data()
-    topic = data.get("video_topic") or data.get("topic") or "AI Video"
-    duration_preset = data.get("video_duration", "60s")
+@router.message(AdminSpinLimitState.waiting_for_user_and_spins)
+async def process_admin_add_spins(message: Message, state: FSMContext, bot: Bot):
+    if not is_admin(message.from_user.id):
+        return
+    txt = (message.text or "").strip()
+    if txt.startswith("/cancel"):
+        await state.clear()
+        await message.answer("Bekor qilindi.", reply_markup=admin_menu_keyboard())
+        return
+    parts = txt.split()
+    if len(parts) != 2 or not parts[0].lstrip("-").isdigit() or not parts[1].isdigit():
+        await message.answer("⚠️ Noto'g'ri format! Masalan: <code>123456789 3</code>", parse_mode="HTML")
+        return
+    target_id = int(parts[0])
+    amount = int(parts[1])
+    new_total = database.add_spins_to_user(target_id, amount)
     await state.clear()
-
-    user_id = callback.from_user.id
-    user = database.get_user(user_id)
-    is_vip = bool(user.get("is_vip", False)) if user else False
-    is_user_adm = is_admin(user_id)
-
-    cost_map = {"30s": 1, "60s": 2, "180s": 3}
-    required_slides = cost_map.get(duration_preset, 1)
-
-    if not is_vip and not is_user_adm:
-        slides_left = user.get("slides_left", 0) if user else 0
-        if slides_left < required_slides:
-            await callback.message.edit_text(
-                f"⚠️ Ushbu video uchun hisobingizda kamida <b>{required_slides} ta slayd</b> bo'lishi kerak.\n"
-                f"Sizda: <b>{slides_left} ta</b> bor.",
-                parse_mode="HTML",
-                reply_markup=main_menu_keyboard(user_id),
-            )
-            return
-        database.use_slides(user_id, count=required_slides, is_admin=is_user_adm)
-
-    dur_labels = {
-        "30s": "30 soniya",
-        "60s": "1 daqiqa (Reels)",
-        "180s": "3 daqiqa (To'liq film)",
-    }
-
-    status_msg = await callback.message.edit_text(
-        f"🎬 <b>AI Video yaratish boshlandi!</b>\n\n"
-        f"📌 Mavzu: <b>{topic}</b>\n"
-        f"⏱ Davomiyligi: <b>{dur_labels.get(duration_preset, duration_preset)}</b>\n"
-        f"🎙 Ovoz: <b>{'Madina (Ayol)' if 'Madina' in selected_voice else 'Sardor (Erkak)'}</b>\n\n"
-        f"⏳ <code>[ ▱▱▱▱▱▱▱▱▱▱ ] 5%</code>\n"
-        f"<i>Iltimos kuting, film tayyorlanmoqda...</i>",
+    await message.answer(
+        f"✅ Foydalanuvchi <code>{target_id}</code> ga <b>+{amount} ta</b> Omad G'ildiragi aylantirish limiti qo'shildi!\n"
+        f"🎟 Jami aylantirishlari: <b>{new_total} ta</b>",
         parse_mode="HTML",
+        reply_markup=admin_menu_keyboard(),
     )
-
-    asyncio.create_task(
-        execute_video_generation(
-            topic=topic,
-            duration_preset=duration_preset,
-            voice=selected_voice,
-            user_id=user_id,
-            status_msg=status_msg,
-            target_msg=callback.message,
-            bot=bot,
-            required_slides=required_slides if (not is_vip and not is_user_adm) else 0,
-        )
-    )
-
-
-async def execute_video_generation(
-    topic: str,
-    duration_preset: str,
-    voice: str,
-    user_id: int,
-    status_msg: Message,
-    target_msg: Message,
-    bot: Bot,
-    required_slides: int = 0,
-):
-    """Orqa fonda videoni xavfsiz va uzluksiz generatsiya qilish."""
-    last_update_text = ""
-
-    async def on_progress(pct: int, desc: str):
-        nonlocal last_update_text
-        filled = max(0, min(10, pct // 10))
-        bar = f"<code>{'▰' * filled}{'▱' * (10 - filled)}</code> <b>{pct}%</b>"
-        text = (
-            f"🎬 <b>AI Video Yaratilmoqda...</b>\n\n"
-            f"📌 Mavzu: <b>{topic}</b>\n"
-            f"📊 Holat: {bar}\n\n"
-            f"{desc}"
-        )
-        if text != last_update_text:
-            last_update_text = text
-            try:
-                await status_msg.edit_text(text, parse_mode="HTML")
-            except Exception:
-                pass
-
     try:
-        video_path = await video_service.create_ai_video_pipeline(
-            topic=topic,
-            duration_preset=duration_preset,
-            voice=voice,
-            progress_callback=on_progress,
-        )
-
-        if not video_path or not os.path.exists(video_path):
-            if required_slides > 0:
-                database.add_slides_to_user(user_id, required_slides)
-            await safe_edit_or_answer(
-                status_msg,
-                "❌ <b>Videoni yaratishda xatolik yuz berdi.</b>\n"
-                "Sizdan yechilgan slaydlar hisobingizga to'liq qaytarildi.\n\n"
-                "Iltimos, birozdan so'ng qayta urinib ko'ring yoki mavzuni soddaroq yozing.",
-                parse_mode="HTML",
-                reply_markup=main_menu_keyboard(user_id),
-            )
-            return
-
-        dur_labels = {
-            "30s": "30 soniya",
-            "60s": "1 daqiqa (Reels)",
-            "180s": "3 daqiqa (Film)",
-        }
-
-        caption = (
-            f"🎬 <b>{topic}</b>\n"
-            f"━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
-            f"⏱ <b>Davomiyligi:</b> {dur_labels.get(duration_preset, duration_preset)}\n"
-            f"🎙 <b>Ovoz:</b> {'Madina (Ayol)' if 'Madina' in voice else 'Sardor (Erkak)'}\n"
-            f"🎞 <b>Format:</b> 16:9 HD MP4 (Kinematik Kamera & Subtitrlar)\n\n"
-            f"🚀 <i>@SlaydchiAkabot orqali tayyorlandi!</i>"
-        )
-
-        finish_kb = InlineKeyboardMarkup(
-            inline_keyboard=[
-                [InlineKeyboardButton(text="🎬 Yangi Video Yaratish", callback_data="btn_create_video")],
-                [
-                    InlineKeyboardButton(text="🚀 Slayd Tayyorlash", callback_data="btn_create_slide"),
-                    InlineKeyboardButton(text="📝 Mustaqil Ish", callback_data="btn_create_essay"),
-                ],
-                [InlineKeyboardButton(text="🔙 Bosh Menyu", callback_data="btn_cancel")],
-            ]
-        )
-
-        try:
-            await status_msg.edit_text("🚀 <b>Video tayyor bo'ldi!</b> Telegramga yuborilmoqda...", parse_mode="HTML")
-        except Exception:
-            pass
-
-        await bot.send_video(
-            chat_id=user_id,
-            video=FSInputFile(video_path),
-            caption=caption,
+        await bot.send_message(
+            target_id,
+            f"🎡 <b>Tabriklaymiz!</b> Admin sizga Omad G'ildiragini aylantirish uchun <b>+{amount} ta</b> imkoniyat berdi!\n"
+            "Hoziroq menyudan 🎡 <b>Omad G'ildiragi</b> bo'limiga kirib omadingizni sinab ko'ring!",
             parse_mode="HTML",
-            reply_markup=finish_kb,
-            request_timeout=300,
         )
-
-        try:
-            await status_msg.delete()
-        except Exception:
-            pass
-
-        try:
-            if os.path.exists(video_path):
-                os.remove(video_path)
-        except Exception:
-            pass
-
-    except Exception as e:
-        logger.error(f"execute_video_generation error: {e}", exc_info=True)
-        if required_slides > 0:
-            try:
-                database.add_slides_to_user(user_id, required_slides)
-            except Exception:
-                pass
-        try:
-            await safe_edit_or_answer(
-                status_msg,
-                "❌ <b>Videoni tayyorlashda xatolik yuz berdi.</b>\n"
-                "Sizdan yechilgan slaydlar hisobingizga to'liq qaytarildi.\n\n"
-                "Iltimos, qaytadan urinib ko'ring yoki boshqa mavzu yozing.",
-                reply_markup=main_menu_keyboard(user_id),
-                parse_mode="HTML",
-            )
-        except Exception:
-            try:
-                await bot.send_message(
-                    chat_id=user_id,
-                    text="❌ <b>Videoni tayyorlashda xatolik yuz berdi.</b>\nLimitingiz to'liq qaytarildi.",
-                    reply_markup=main_menu_keyboard(user_id),
-                    parse_mode="HTML",
-                )
-            except Exception:
-                pass
+    except Exception:
+        pass
 
 
 # ------------------ TELEGRAM GURUH REJIMI (GROUP BOT INTEGRATION) ------------------
@@ -6379,432 +6315,9 @@ async def handle_direct_text(message: Message, state: FSMContext, bot: Bot):
 
     raw_text = (message.text or "").strip()
     text_lower = raw_text.lower()
-
-    # Video / Rolik / Film yaratish niyati tekshiriladi
-    video_triggers = ["video", "rolik", "film", "kino", "klip"]
-    if any(trigger in text_lower for trigger in video_triggers):
-        clean_topic = raw_text
-        patterns_to_remove = [
-            r"(?i)\bhaqida\s+(video|rolik|film|kino|klip)(\s+(qilib|yaratib|chiqarib|tayyorlab)\s*ber)?\b",
-            r"(?i)\b(video|rolik|film|kino|klip)(\s+(qilib|yaratib|chiqarib|tayyorlab)\s*ber)?\b",
-            r"(?i)\b(tayyorlab|yaratib|qilib|chiqarib)\s*ber\b",
-            r"[:\-\–\—]"
-        ]
-        for p in patterns_to_remove:
-            clean_topic = re.sub(p, " ", clean_topic)
-        clean_topic = " ".join(clean_topic.split()).strip()
-
-        if len(clean_topic) >= 3:
-            await state.update_data(video_topic=clean_topic)
-            await state.set_state(VideoCreationState.waiting_for_duration)
-            await message.answer(
-                f"🎬 <b>AI Video Yaratish</b>\n\n"
-                f"📌 Tanlangan mavzu: <b>«{clean_topic}»</b>\n\n"
-                "⏱ <b>Videoning davomiyligini tanlang:</b>\n\n"
-                "• ⚡️ <b>30 soniya:</b> Tezkor rolik (3 ta bog'langan sahna)\n"
-                "• 📱 <b>1 daqiqa:</b> Reels / Shorts / TikTok (6 ta sahna)\n"
-                "• 🎬 <b>3 daqiqa:</b> To'liq film / Hujjatli lavha (9 ta sahna)",
-                parse_mode="HTML",
-                reply_markup=video_duration_keyboard(),
-            )
-            return
-        else:
-            await state.set_state(VideoCreationState.waiting_for_topic)
-            text = (
-                "🎬 <b>AI VIDEO / FILM YARATISH REJIMI</b> 🎬\n"
-                "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
-                "Istalgan mavzu yoki video g'oyangizni yozib yuboring:\n\n"
-                "<i>Masalan:</i>\n"
-                "• <i>Amir Temur saltanati va buyuk g'alabalari</i>\n"
-                "• <i>2050-yildagi kelajak shahri</i>\n\n"
-                "❌ <i>Bekor qilish uchun /cancel deb yozing.</i>"
-            )
-            kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🔙 Bekor qilish", callback_data="btn_cancel")]])
-            await message.answer(text, parse_mode="HTML", reply_markup=kb)
-            return
-
     await state.set_state(SlideCreationState.waiting_for_topic)
     await process_text_topic(message, state)
 
-
-
-# ------------------ ⚔️ BILIMLAR JANGI: AI VIKTORINA DUEL ------------------
-@router.message(Command("duel", "viktorina", "jang"))
-async def cmd_quiz_duel_entry(message: Message, state: FSMContext, bot: Bot):
-    await state.clear()
-    user_id = message.from_user.id
-    if not await check_phone_gate(message, user_id, bot):
-        return
-    stats = database.get_user_duel_stats(user_id)
-    text = (
-        "⚔️ <b>«Bilimlar Jangi» — AI Viktorina Dueli</b> 🧠\n\n"
-        "O'zingizni intellektual jangda sinab ko'ring! 5 ta qiziqarli savolga to'g'ri javob bering va sovrinlar yutib oling!\n\n"
-        f"📊 <b>Sizning duel statistikangiz:</b>\n"
-        f"  ├ ⚔️ Jami o'yinlar: <b>{stats['total_duels']} ta</b>\n"
-        f"  ├ 🏆 G'alabalar: <b>{stats['wins']} ta</b>\n"
-        f"  └ ❌ Mag'lubiyatlar: <b>{stats['losses']} ta</b>\n\n"
-        "🎁 <b>G'oliblik bonusi:</b> Do'stingiz bilan duelda g'alaba qozonsangiz hisobingizga <b>+2 ta bepul slayd</b> taqdim etiladi!\n\n"
-        "🎮 <b>O'yin rejimini tanlang:</b>"
-    )
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🤖 AI bilan Yakkama-yakka (Solo sinov)", callback_data="quiz_cat_solo")],
-        [InlineKeyboardButton(text="⚔️ Do'stni Duelga chorlash (PvP)", callback_data="quiz_cat_pvp")],
-        [InlineKeyboardButton(text="🔙 Bosh menyu", callback_data="btn_cancel")],
-    ])
-    await message.answer(text, parse_mode="HTML", reply_markup=kb)
-
-
-@router.callback_query(F.data == "btn_quiz_duel")
-async def cb_quiz_duel_menu(callback: CallbackQuery):
-    await safe_callback_answer(callback)
-    user_id = callback.from_user.id
-    stats = database.get_user_duel_stats(user_id)
-
-    text = (
-        "⚔️ <b>«Bilimlar Jangi» — AI Viktorina Dueli</b> 🧠\n\n"
-        "O'zingizni intellektual jangda sinab ko'ring! 5 ta qiziqarli savolga to'g'ri javob bering va bilimingizni isbotlang!\n\n"
-        f"📊 <b>Sizning duel statistikangiz:</b>\n"
-        f"  ├ ⚔️ Jami o'yinlar: <b>{stats['total_duels']} ta</b>\n"
-        f"  ├ 🏆 G'alabalar: <b>{stats['wins']} ta</b>\n"
-        f"  └ ❌ Mag'lubiyatlar: <b>{stats['losses']} ta</b>\n\n"
-        "🎁 <b>G'oliblik bonusi:</b> Do'stingiz bilan duelda g'alaba qozonsangiz hisobingizga <b>+2 ta bepul slayd</b> taqdim etiladi!\n\n"
-        "🎮 <b>O'yin rejimini tanlang:</b>"
-    )
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🤖 AI bilan Yakkama-yakka (Solo sinov)", callback_data="quiz_cat_solo")],
-        [InlineKeyboardButton(text="⚔️ Do'stni Duelga chorlash (PvP)", callback_data="quiz_cat_pvp")],
-        [InlineKeyboardButton(text="🔙 Bosh menyu", callback_data="btn_cancel")],
-    ])
-    await safe_edit_or_answer(callback.message, text, reply_markup=kb)
-
-
-@router.callback_query(F.data.in_(["quiz_cat_solo", "quiz_cat_pvp"]))
-async def cb_quiz_choose_category(callback: CallbackQuery):
-    await safe_callback_answer(callback)
-    mode = "solo" if callback.data == "quiz_cat_solo" else "pvp"
-    text = (
-        "📚 <b>Viktorina yo'nalishini (mavzusini) tanlang:</b>\n\n"
-        "Sun'iy intellekt qaysi soha bo'yicha savollar tayyorlasin?"
-    )
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🧠 Mantiqiy & Zakovat (Aralash)", callback_data=f"qset_{mode}_aralash")],
-        [InlineKeyboardButton(text="💻 Dasturlash & IT Texnologiyalar", callback_data=f"qset_{mode}_it")],
-        [InlineKeyboardButton(text="🇺🇿 O'zbekiston tarixi & Madaniyat", callback_data=f"qset_{mode}_tarix")],
-        [InlineKeyboardButton(text="🌍 Dunyo Geografiyasi & Mo'jizalar", callback_data=f"qset_{mode}_dunyo")],
-        [InlineKeyboardButton(text="🚀 Fan, Fizika & Koinot", callback_data=f"qset_{mode}_fan")],
-        [InlineKeyboardButton(text="🔙 Orqaga", callback_data="btn_quiz_duel")],
-    ])
-    await safe_edit_or_answer(callback.message, text, reply_markup=kb)
-
-
-@router.callback_query(F.data.startswith("qset_"))
-async def cb_quiz_start_game(callback: CallbackQuery, state: FSMContext, bot: Bot):
-    await safe_callback_answer(callback)
-    parts = callback.data.split("_")
-    mode_raw = parts[1]
-    cat_raw = parts[2]
-
-    cat_names = {
-        "aralash": "Mantiqiy & Zakovat (Aralash)",
-        "it": "Dasturlash & IT Texnologiyalar",
-        "tarix": "O'zbekiston tarixi & Madaniyat",
-        "dunyo": "Dunyo Geografiyasi & Mo'jizalar",
-        "fan": "Fan, Fizika & Koinot",
-    }
-    category_title = cat_names.get(cat_raw, "Aralash bilimlar")
-    user_id = callback.from_user.id
-
-    status_msg = await callback.message.answer("⏳ <i>AI qiziqarli savollarni saralamoqda...</i>", parse_mode="HTML")
-    try:
-        pack = await gemini_service.generate_quiz_duel_questions(category=category_title, question_count=5)
-        questions = [q.model_dump() for q in pack.questions]
-
-        try:
-            await status_msg.delete()
-        except Exception:
-            pass
-
-        if not questions:
-            await callback.message.answer("Savollarni tayyorlashda xatolik yuz berdi. Iltimos qaytadan urinib ko'ring.")
-            return
-
-        duel_id = None
-        if mode_raw == "pvp":
-            duel_id = uuid.uuid4().hex[:8]
-            database.create_quiz_duel(
-                duel_id=duel_id,
-                creator_id=user_id,
-                category=category_title,
-                questions_json=json.dumps(questions),
-            )
-
-        fsm_mode = "solo" if mode_raw == "solo" else "pvp_creator"
-        await state.set_state(QuizDuelState.answering_question)
-        await state.update_data(
-            mode=fsm_mode,
-            duel_id=duel_id,
-            category=category_title,
-            questions=questions,
-            current_q=0,
-            score=0,
-        )
-
-        first_q = questions[0]
-        kb = build_quiz_question_keyboard(first_q["options"])
-        intro_badge = "🤖 <b>Solo Sinov</b>" if mode_raw == "solo" else "⚔️ <b>Do'stlar Bellashuvi (1-bosqich: Siz)</b>"
-        q_text = (
-            f"{intro_badge}\n"
-            f"━━━━━━━━━━━━━━━━━━━\n"
-            f"❓ <b>Savol 1 / {len(questions)}</b> | <i>{category_title}</i>\n\n"
-            f"<b>{first_q['question']}</b>"
-        )
-        await safe_edit_or_answer(callback.message, q_text, reply_markup=kb)
-
-    except Exception as e:
-        logger.error(f"Quiz start xatolik: {e}")
-        try:
-            await status_msg.delete()
-        except Exception:
-            pass
-        await callback.message.answer("Xatolik yuz berdi. Iltimos, qaytadan urinib ko'ring.")
-
-
-@router.callback_query(F.data.startswith("qans_"), QuizDuelState.answering_question)
-async def cb_quiz_answer(callback: CallbackQuery, state: FSMContext, bot: Bot):
-    await safe_callback_answer(callback)
-    data = await state.get_data()
-    questions = data.get("questions", [])
-    current_q = data.get("current_q", 0)
-    score = data.get("score", 0)
-    mode = data.get("mode", "solo")
-    category = data.get("category", "Aralash")
-    duel_id = data.get("duel_id")
-
-    if current_q >= len(questions):
-        return
-
-    ans_idx = int(callback.data.split("qans_")[1])
-    q_data = questions[current_q]
-    correct_idx = q_data.get("correct_index", 0)
-    is_correct = (ans_idx == correct_idx)
-
-    if is_correct:
-        score += 1
-        res_header = "✅ <b>To'g'ri javob!</b> (+1 ball)"
-    else:
-        correct_ans = q_data["options"][correct_idx] if 0 <= correct_idx < len(q_data["options"]) else ""
-        res_header = f"❌ <b>Noto'g'ri!</b>\nTo'g'ri javob: <b>{correct_ans}</b>"
-
-    explanation = q_data.get("explanation", "").strip()
-    expl_text = f"\n\n💡 <b>Izoh:</b> <i>{explanation}</i>" if explanation else ""
-
-    next_q = current_q + 1
-    await state.update_data(score=score, current_q=next_q)
-
-    if next_q < len(questions):
-        text = (
-            f"{res_header}{expl_text}\n\n"
-            f"━━━━━━━━━━━━━━━━━━━\n"
-            f"🎯 <b>Joriy hisob:</b> {score} / {next_q}\n\n"
-            f"Keyingi savolga o'tish uchun bosing:"
-        )
-        kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text=f"Keyingi savol ➡️ ({next_q + 1}/{len(questions)})", callback_data="quiz_next_q")],
-            [InlineKeyboardButton(text="🏳️ Chiqish", callback_data="quiz_giveup")],
-        ])
-        await safe_edit_or_answer(callback.message, text, reply_markup=kb)
-    else:
-        await finish_quiz_flow(callback.message, state, bot, score, len(questions), mode, duel_id, category)
-
-
-@router.callback_query(F.data == "quiz_next_q", QuizDuelState.answering_question)
-async def cb_quiz_next_q(callback: CallbackQuery, state: FSMContext):
-    await safe_callback_answer(callback)
-    data = await state.get_data()
-    questions = data.get("questions", [])
-    current_q = data.get("current_q", 0)
-    category = data.get("category", "Aralash")
-
-    if current_q >= len(questions):
-        return
-
-    q_data = questions[current_q]
-    kb = build_quiz_question_keyboard(q_data["options"])
-    q_text = (
-        f"❓ <b>Savol {current_q + 1} / {len(questions)}</b> | <i>{category}</i>\n\n"
-        f"<b>{q_data['question']}</b>"
-    )
-    await safe_edit_or_answer(callback.message, q_text, reply_markup=kb)
-
-
-@router.callback_query(F.data == "quiz_giveup", QuizDuelState.answering_question)
-async def cb_quiz_giveup(callback: CallbackQuery, state: FSMContext):
-    await safe_callback_answer(callback, "O'yin bekor qilindi.")
-    await state.clear()
-    user_id = callback.from_user.id
-    await safe_edit_or_answer(
-        callback.message,
-        "🏳️ <b>O'yin bekor qilindi.</b>\n\nIstalgan vaqtda bosh menyudan yangi o'yin boshlashingiz mumkin!",
-        reply_markup=main_menu_keyboard(user_id)
-    )
-
-
-async def finish_quiz_flow(message: Message, state: FSMContext, bot: Bot, score: int, total: int, mode: str, duel_id: Optional[str], category: str):
-    user_id = message.chat.id
-    await state.clear()
-
-    if mode == "solo":
-        bonus_msg = ""
-        if score >= 4:
-            database.add_slides_to_user(user_id, 1)
-            bonus_msg = "\n\n🎁 <b>Ajoyib bilim!</b> 80%+ natija uchun hisobingizga <b>+1 ta bepul slayd</b> taqdim etildi! ⚡️"
-        elif score >= 2:
-            bonus_msg = "\n\n👏 <i>Yaxshi natija! Do'stlaringiz bilan ham bellashib ko'ring!</i>"
-
-        text = (
-            f"🏁 <b>Solo Sinov Yakunlandi!</b> 🧠\n\n"
-            f"📚 Yo'nalish: <b>{category}</b>\n"
-            f"🎯 Sizning to'plagan balingiz: <b>{score} / {total}</b> ({int(score/total*100)}%){bonus_msg}\n\n"
-            f"Endi do'stlaringiz bilan ham bellashib, kim kuchliroq ekanligini sinab ko'ring!"
-        )
-        kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="⚔️ Do'stni jangga chorlash (PvP)", callback_data="quiz_cat_pvp")],
-            [InlineKeyboardButton(text="🔄 Yana solo o'ynash", callback_data="quiz_cat_solo")],
-            [InlineKeyboardButton(text="🔙 Bosh menyu", callback_data="btn_cancel")],
-        ])
-        await safe_edit_or_answer(message, text, reply_markup=kb)
-
-    elif mode == "pvp_creator":
-        database.update_creator_duel_score(duel_id, score)
-        bot_info = await bot.get_me()
-        invite_link = f"https://t.me/{bot_info.username}?start=duel_{duel_id}"
-        share_text = quote_plus(f"⚔️ Men AI Viktorina Duelida 5 tadan {score} ball to'pladim! Meni yuta olasanmi? Bellashuvga kir!")
-        share_url = f"https://t.me/share/url?url={invite_link}&text={share_text}"
-
-        text = (
-            f"🏁 <b>Sizning bosqichingiz yakunlandi!</b> 🏆\n\n"
-            f"🎯 Siz to'plagan ball: <b>{score} / {total}</b>\n\n"
-            f"Endi ushbu duel havolasini do'stingizga yuboring. U ham aynan mana shu 5 ta savolga javob beradi.\n\n"
-            f"⚔️ <b>Qoidalar:</b>\n"
-            f"• Kim ko'p ball to'plasa, o'sha g'olib bo'ladi va <b>+2 ta bepul slayd</b> oladi!\n"
-            f"• Do'stingiz o'yinni tugatgan zahoti ikkingizga ham g'olib haqida xabar boradi.\n\n"
-            f"🔗 <b>Duel havolasi:</b>\n<code>{invite_link}</code>"
-        )
-        kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="🚀 Do'stga yuborish (Telegramda ulashish)", url=share_url)],
-            [InlineKeyboardButton(text="🔙 Bosh menyu", callback_data="btn_cancel")],
-        ])
-        await safe_edit_or_answer(message, text, reply_markup=kb)
-
-    elif mode == "pvp_opponent":
-        duel = database.get_quiz_duel(duel_id)
-        creator_score = duel.get("creator_score", 0) if duel else 0
-        creator_id = duel.get("creator_id") if duel else None
-
-        opp_score = score
-        user_name = message.chat.first_name or "Do'stingiz"
-
-        if opp_score > creator_score:
-            winner = user_id
-            outcome_opp = (
-                f"🎉 <b>QOYILMAQOM G'ALABA! SIZ YUTDINGIZ!</b> 🏆\n\n"
-                f"Siz {opp_score} ball to'plab, do'stingizni ({creator_score} ball) mag'lub etdingiz!\n"
-                f"🎁 Hisobingizga g'oliblik uchun <b>+2 ta bepul slayd</b> taqdim etildi!"
-            )
-            outcome_creator = (
-                f"😔 <b>Afsuski, ushbu duelda do'stingiz g'alaba qozondi!</b>\n\n"
-                f"🎯 Sizning balingiz: <b>{creator_score}</b>\n"
-                f"🎯 Do'stingiz ({user_name}) bali: <b>{opp_score}</b>\n\n"
-                f"Keyingi safar qasd olish uchun o'zingiz yangi duel yarating!"
-            )
-            database.add_slides_to_user(user_id, 2)
-
-        elif creator_score > opp_score:
-            winner = creator_id
-            outcome_opp = (
-                f"😔 <b>Afsuski, ushbu duelda do'stingiz g'alaba qozondi!</b>\n\n"
-                f"🎯 Do'stingiz to'plagan ball: <b>{creator_score}</b>\n"
-                f"🎯 Sizning balingiz: <b>{opp_score}</b>\n\n"
-                f"Taslim bo'lmang! O'zingiz yangi duel yaratib, do'stingizni yana jangga chorlang!"
-            )
-            outcome_creator = (
-                f"🎉 <b>TABRIKLAYMIZ! SIZ DUELDA G'ALABA QOZONDINGIZ!</b> 🏆\n\n"
-                f"Do'stingiz ({user_name}) sizning taklifingizni qabul qildi va o'yinni tugatdi.\n"
-                f"🎯 Sizning balingiz: <b>{creator_score}</b>\n"
-                f"🎯 Raqib balingiz: <b>{opp_score}</b>\n\n"
-                f"🎁 Hisobingizga g'alaba uchun <b>+2 ta bepul slayd</b> qo'shildi!"
-            )
-            if creator_id:
-                database.add_slides_to_user(creator_id, 2)
-
-        else:
-            winner = None
-            outcome_opp = (
-                f"🤝 <b>DO'STLIK G'ALABA QOZONDI — DURANG!</b> ⚖️\n\n"
-                f"Ikkala ishtirokchi ham bir xil — <b>{opp_score} ball</b> to'pladi!\n"
-                f"🎁 Har ikkingizga ham <b>+1 tadan bepul slayd</b> taqdim etildi!"
-            )
-            outcome_creator = (
-                f"🤝 <b>DO'STLIK G'ALABA QOZONDI — DURANG!</b> ⚖️\n\n"
-                f"Do'stingiz ({user_name}) bilan natijalaringiz teng keldi: <b>{opp_score} : {creator_score}</b>!\n"
-                f"🎁 Har ikkingizga ham <b>+1 tadan bepul slayd</b> taqdim etildi!"
-            )
-            database.add_slides_to_user(user_id, 1)
-            if creator_id:
-                database.add_slides_to_user(creator_id, 1)
-
-        database.finish_quiz_duel(duel_id, opponent_id=user_id, opponent_score=opp_score, winner_id=winner)
-
-        if creator_id:
-            try:
-                await bot.send_message(
-                    chat_id=creator_id,
-                    text=f"⚔️ <b>AI Viktorina Dueli Yakunlandi!</b>\n\n{outcome_creator}",
-                    parse_mode="HTML",
-                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                        [InlineKeyboardButton(text="⚔️ Yangi Duel Boshlash", callback_data="btn_quiz_duel")],
-                        [InlineKeyboardButton(text="🚀 Slayd Yaratish", callback_data="btn_create_slide")],
-                    ])
-                )
-            except Exception as e:
-                logger.warning(f"Creatorga duel xabarini yuborishda xatolik: {e}")
-
-        kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="⚔️ O'zingiz do'stlarga duel yaratish", callback_data="quiz_cat_pvp")],
-            [InlineKeyboardButton(text="🤖 Solo AI o'ynash", callback_data="quiz_cat_solo")],
-            [InlineKeyboardButton(text="🔙 Bosh menyu", callback_data="btn_cancel")],
-        ])
-        await safe_edit_or_answer(message, f"🏁 <b>Duel Yakunlandi!</b>\n\n{outcome_opp}", reply_markup=kb)
-
-
-@router.callback_query(F.data == "btn_themes")
-async def cb_themes_gallery(callback: CallbackQuery):
-    await safe_callback_answer(callback)
-    showcase_path = get_themes_showcase_path()
-
-    photo = FSInputFile(showcase_path)
-    text = (
-        "🎨 <b>10 xil Professional Dizayn Shablonlari Ko'rgazmasi</b>\n\n"
-        "Barcha dizayn shablonlarining haqiqiy 16:9 ko'rinishlari yuqoridagi rasmda aks etgan.\n\n"
-        "🌙 <b>Dark Tech:</b> IT, dasturlash va texnologiya\n"
-        "⚡️ <b>Cyberpunk:</b> Neon pushti va firuza (Futuristik)\n"
-        "💼 <b>Corporate Blue:</b> Biznes, bank va rasmiy taqdimotlar\n"
-        "🌿 <b>Emerald Green:</b> Ta'lim, ekologiya va tibbiyot\n"
-        "🌅 <b>Modern Sunset:</b> Marketing, dizayn va startaplar\n"
-        "☀️ <b>Silicon Valley:</b> Zamonaviy toza oq dizayn\n"
-        "☕️ <b>Warm Editorial:</b> Gumanitar fanlar, adabiyot va tarix\n"
-        "👑 <b>Midnight Gold:</b> VIP, premium va hashamatli loyihalar\n"
-        "🌊 <b>Sapphire Ocean:</b> Ilmiy tadqiqotlar va dengiz moviyligi\n"
-        "🍷 <b>Ruby Luxury:</b> San'at, moda va eksklyuziv taqdimotlar\n\n"
-        "<i>Slayd yaratishda o'zingizga yoqqan shablonni tanlashingiz mumkin!</i>"
-    )
-    kb = InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text="🚀 Slayd Yaratish", callback_data="btn_create_slide")],
-            [InlineKeyboardButton(text="🔙 Bosh menyu", callback_data="btn_cancel")],
-        ]
-    )
-    await callback.message.answer_photo(photo=photo, caption=text, parse_mode="HTML", reply_markup=kb)
 
 
 @router.callback_query(F.data == "btn_help")
