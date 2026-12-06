@@ -44,7 +44,7 @@ os.makedirs(staging_dir, exist_ok=True)
 
 print("Fayllar tekshirilmoqda va nusxalanmoqda...")
 for item in os.listdir(src_dir):
-    if item in exclude or item.endswith(".log") or item.endswith(".pyc") or item.startswith("test_"):
+    if item in exclude or item.endswith(".log") or item.endswith(".pyc") or (item.startswith("test_") and item != "test_prep_service.py"):
         continue
     s_item = os.path.join(src_dir, item)
     d_item = os.path.join(staging_dir, item)

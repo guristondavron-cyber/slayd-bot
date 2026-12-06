@@ -571,50 +571,6 @@ def speech_selection_keyboard() -> InlineKeyboardMarkup:
     )
 
 
-def video_duration_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(text="⚡️ 30 soniya (Tezkor - 3 sahna)", callback_data="v_dur_30s"),
-            ],
-            [
-                InlineKeyboardButton(text="📱 1 daqiqa (Reels/Shorts - 6 sahna)", callback_data="v_dur_60s"),
-            ],
-            [
-                InlineKeyboardButton(text="🎬 3 daqiqa (To'liq film - 9 sahna)", callback_data="v_dur_180s"),
-            ],
-            [
-                InlineKeyboardButton(text="🔙 Bekor qilish", callback_data="btn_cancel"),
-            ],
-        ]
-    )
-
-
-def video_voice_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(text="👩 Madina (Ayol diktor)", callback_data="v_voice_madina"),
-                InlineKeyboardButton(text="👨 Sardor (Erkak diktor)", callback_data="v_voice_sardor"),
-            ],
-            [
-                InlineKeyboardButton(text="🔙 Bekor qilish", callback_data="btn_cancel"),
-            ],
-        ]
-    )
-
-
-def build_quiz_question_keyboard(options: list) -> InlineKeyboardMarkup:
-    prefixes = ["A", "B", "C", "D"]
-    rows = []
-    for idx, opt in enumerate(options):
-        prefix = prefixes[idx] if idx < len(prefixes) else f"{idx+1}"
-        short_opt = opt if len(opt) < 40 else opt[:38] + "..."
-        rows.append([InlineKeyboardButton(text=f"{prefix}) {short_opt}", callback_data=f"qans_{idx}")])
-    rows.append([InlineKeyboardButton(text="🏳️ Taslim bo'lish (Chiqish)", callback_data="quiz_giveup")])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
 def admin_menu_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
@@ -871,82 +827,6 @@ async def cmd_start(message: Message, state: FSMContext, command: CommandObject,
                 bot_username=bot_info.username,
             )
             await message.answer(lb_text, parse_mode="HTML", reply_markup=lb_kb, disable_web_page_preview=True)
-            return
-
-        elif arg.startswith("duel_"):
-            duel_id = arg[5:].strip()
-            duel = database.get_quiz_duel(duel_id)
-            if not duel:
-                await message.answer(
-                    "⚠️ Kechirasiz, bunday duel topilmadi yoki eskirgan.",
-                    reply_markup=main_menu_keyboard(user_id),
-                )
-                return
-
-            if duel.get("status") == "finished":
-                c_sc = duel.get("creator_score", 0)
-                o_sc = duel.get("opponent_score", 0)
-                await message.answer(
-                    f"⚠️ <b>Ushbu duel allaqachon yakunlangan!</b>\n\n"
-                    f"🎯 <b>Jang natijasi:</b>\n"
-                    f"  • Duel boshlovchisi: <b>{c_sc} ball</b>\n"
-                    f"  • Raqib: <b>{o_sc} ball</b>\n\n"
-                    f"O'zingiz yangi duel boshlab, do'stlaringizni jangga chorlashingiz mumkin!",
-                    parse_mode="HTML",
-                    reply_markup=main_menu_keyboard(user_id),
-                )
-                return
-
-            if duel["creator_id"] == user_id:
-                bot_info = await bot.get_me()
-                inv_link = f"https://t.me/{bot_info.username}?start=duel_{duel_id}"
-                sh_text = quote_plus(f"⚔️ Men AI Viktorina Duelida 5 tadan {duel.get('creator_score', 0)} ball to'pladim! Meni yuta olasanmi? Bellashuvga kir!")
-                sh_url = f"https://t.me/share/url?url={inv_link}&text={sh_text}"
-                await message.answer(
-                    f"⚠️ <b>Bu siz yaratgan duel!</b>\n\n"
-                    f"🎯 Siz to'plagan ball: <b>{duel.get('creator_score', 0)} / 5</b>\n\n"
-                    f"Ushbu havolani do'stingizga yuboring, toki u siz bilan bellasha olsin:\n"
-                    f"<code>{inv_link}</code>",
-                    parse_mode="HTML",
-                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                        [InlineKeyboardButton(text="🚀 Do'stga yuborish (Ulashish)", url=sh_url)],
-                        [InlineKeyboardButton(text="🔙 Bosh menyu", callback_data="btn_cancel")],
-                    ]),
-                )
-                return
-
-            # Opponent is entering the duel!
-            try:
-                questions = json.loads(duel["questions_json"])
-            except Exception:
-                await message.answer(
-                    "Xatolik: Duel savollarini yuklab bo'lmadi.",
-                    reply_markup=main_menu_keyboard(user_id),
-                )
-                return
-
-            await state.set_state(QuizDuelState.answering_question)
-            await state.update_data(
-                mode="pvp_opponent",
-                duel_id=duel_id,
-                category=duel.get("category", "Aralash"),
-                questions=questions,
-                current_q=0,
-                score=0,
-                creator_id=duel["creator_id"],
-                creator_score=duel.get("creator_score", 0),
-            )
-
-            first_q = questions[0]
-            kb = build_quiz_question_keyboard(first_q["options"])
-            q_text = (
-                f"⚔️ <b>AI Viktorina Dueliga xush kelibsiz!</b>\n"
-                f"Siz do'stingiz chorlagan intellektual jangga kirdingiz! Sizga 5 ta savol beriladi.\n\n"
-                f"━━━━━━━━━━━━━━━━━━━\n"
-                f"❓ <b>Savol 1 / {len(questions)}</b> | <i>{duel.get('category', 'Aralash')}</i>\n\n"
-                f"<b>{first_q['question']}</b>"
-            )
-            await message.answer(q_text, parse_mode="HTML", reply_markup=kb)
             return
 
     text = (
@@ -1394,7 +1274,7 @@ async def cb_lucky_wheel(callback: CallbackQuery, bot: Bot):
 async def cb_wheel_cooldown(callback: CallbackQuery):
     await safe_callback_answer(
         callback,
-        "⏳ Bugungi bepul imkoniyatingiz ishlatilgan. Yangi imkoniyat olish uchun do'stingizni taklif qiling!",
+        "🔒 Aylantirish imkoniyati yo'q! Faqat referal chaqirganda (+1) yoki admin limit qo'shganda aylantirishingiz mumkin.",
         show_alert=True,
     )
 
@@ -4364,7 +4244,6 @@ async def execute_article_generation(
             pass
 
 
-# ------------------ AI VIDEO / FILM YARATISH (MULTI-SCENE SSENARIY) ------------------
 # ------------------ 📝 TEST YECHISH VA TAYYORLANISH ------------------
 @router.callback_query(F.data == "btn_test_prep")
 async def cb_test_prep_start(callback: CallbackQuery, state: FSMContext, bot: Bot):
@@ -6138,7 +6017,6 @@ async def process_voice_with_ai(message: Message, state: FSMContext, bot: Bot):
             "slide": f"📊 Taqdimot (Slayd — {res.slide_count} ta)",
             "essay": "📝 Mustaqil Ish (Word & Qo'lda A4)",
             "article": "📄 Ilmiy Maqola / Tezis",
-            "video": "🎬 AI Video Rolik",
             "chat": "💡 Umumiy ma'lumot",
         }
         action_title = action_names.get(res.action, f"📊 Taqdimot ({res.slide_count} ta slayd)")
@@ -6153,7 +6031,6 @@ async def process_voice_with_ai(message: Message, state: FSMContext, bot: Bot):
         kb = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="🚀 Taqdimot (Slayd) yaratish", callback_data="voice_act_slide")],
             [InlineKeyboardButton(text="📝 Mustaqil Ish tayyorlash", callback_data="voice_act_essay")],
-            [InlineKeyboardButton(text="🎬 AI Video yaratish", callback_data="voice_act_video")],
             [InlineKeyboardButton(text="🔙 Bekor qilish", callback_data="btn_cancel")],
         ])
         await message.answer(text, parse_mode="HTML", reply_markup=kb)
@@ -6213,22 +6090,6 @@ async def cb_voice_act_essay(callback: CallbackQuery, state: FSMContext):
         "Ismingizni yozing yoki o'tkazib yuboring:"
     )
     await safe_edit_or_answer(callback.message, text, reply_markup=essay_author_skip_keyboard())
-
-
-@router.callback_query(F.data == "voice_act_video")
-async def cb_voice_act_video(callback: CallbackQuery, state: FSMContext):
-    await safe_callback_answer(callback)
-    data = await state.get_data()
-    topic = data.get("topic", "Ovozli mavzu")
-
-    await state.set_state(VideoCreationState.waiting_for_duration)
-    await state.update_data(topic=topic)
-    text = (
-        f"🎬 <b>AI Video yaratish</b>\n\n"
-        f"📌 <b>Mavzu:</b> <b>{topic}</b>\n\n"
-        f"⏱ <b>Video davomiyligini tanlang:</b>"
-    )
-    await safe_edit_or_answer(callback.message, text, reply_markup=video_duration_keyboard())
 
 
 # To'g'ridan-to'g'ri yuborilgan audio, rasm, hujjat va mavzu matnlarini qabul qilish
